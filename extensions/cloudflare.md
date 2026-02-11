@@ -1,16 +1,18 @@
 # Going Further with Cloudflare
 
-You've built and deployed a website on GitHub Pages. This guide takes you further using Cloudflare's free tier — deploying your site to a global network, adding a dynamic visitor counter, and connecting your own domain name.
+You've built and deployed a website on GitHub Pages. That site is **static** — every visitor sees the same pre-built HTML files. This is fast and simple, but it means your site can't respond to individual users, store data, or run any logic at the moment someone visits.
+
+This guide introduces the other side of web development. You'll deploy your site to a global network, add a visitor counter that remembers its state between visits, and connect your own domain name. Along the way, you'll work with serverless computing, key-value storage, APIs, and DNS — the building blocks that make web applications dynamic.
 
 
 ## What is Cloudflare?
 
-Cloudflare is a web infrastructure company. Among many other things, they offer:
+Cloudflare is one of the world's largest web infrastructure companies. They operate a global network of data centres in over 300 cities, and a significant proportion of all web traffic passes through their infrastructure. Among many other things, they offer:
 
-- **Cloudflare Pages** — website hosting, similar to GitHub Pages but with more features
-- **Workers** — serverless functions that run your code without needing a server
-- **KV Storage** — a simple key-value database
-- **Domain Registration** — buy and manage your own domain names
+- **Cloudflare Pages** — website hosting with a global **CDN** (Content Delivery Network). Where GitHub Pages serves your site from a single location, a CDN caches copies of your site on servers around the world, so visitors load it from whichever server is geographically nearest to them. This is how large-scale websites achieve fast load times globally.
+- **Workers** — **serverless functions** that run your code on Cloudflare's network. "Serverless" doesn't mean there are no servers — it means *you* don't manage them. You write a function, deploy it, and Cloudflare handles everything else: provisioning, scaling, uptime, and distribution. You're charged per request rather than per server, which means you pay nothing if nobody uses it.
+- **KV Storage** — a **key-value database** distributed across Cloudflare's network. Unlike a traditional relational database (which stores data in structured tables with rows and columns), a key-value store is much simpler: you store a value against a key, and retrieve it later by that key. It's ideal for simple, fast lookups — things like configuration settings, session data, or the visitor counter you'll build below.
+- **Domain Registration** — buy and manage your own domain names, with DNS management built in.
 
 All of these have generous free tiers. You won't need to pay anything to complete these exercises.
 
@@ -26,21 +28,24 @@ All of these have generous free tiers. You won't need to pay anything to complet
 
 ## Exercise 1: Deploy Your Site to Cloudflare Pages
 
-Cloudflare Pages connects directly to your GitHub repository. Whenever you push changes, your site is automatically rebuilt and deployed to Cloudflare's global network.
+In the main session, you enabled GitHub Pages and your site was built and deployed automatically. Cloudflare Pages works on the same principle, but it makes the process more explicit — and more powerful.
 
-1. In the Cloudflare dashboard, go to **Workers & Pages**
-2. Click **Create** then **Pages** then **Connect to Git**
-3. Authorise Cloudflare to access your GitHub account
-4. Select your website repository
-5. Configure the build settings:
+When you connect Cloudflare Pages to your GitHub repository, you're setting up a **CI/CD pipeline** (Continuous Integration / Continuous Deployment). Every time you push a change to your repository, Cloudflare automatically pulls the latest code, runs the build command, and deploys the result. This is the same pattern used by professional development teams — the only difference is that at scale, teams add stages for automated testing, code review checks, and staging environments before changes reach production.
+
+1. In the Cloudflare dashboard, go to **Compute & AI** then **Workers & Pages**
+2. Click **Create application** — you'll see several options for creating Workers, but below these look for the message **"Looking to deploy Pages? Get started"** and click **Get started**
+3. Choose **Import an existing Git repository**
+4. Authorise Cloudflare to access your GitHub account — this uses **OAuth**, an industry-standard protocol that lets you grant Cloudflare limited access to your GitHub repositories without sharing your password
+5. Select your website repository
+6. Configure the build settings:
    - **Framework preset**: Jekyll
-   - **Build command**: `jekyll build`
-   - **Build output directory**: `_site`
-6. Click **Save and Deploy**
+   - **Build command**: `jekyll build` — this is the command Cloudflare will run on its servers to convert your Markdown into HTML. It's the same process GitHub Pages runs, but here you can see and control it explicitly.
+   - **Build output directory**: `_site` — when Jekyll builds your site, it writes the finished HTML, CSS, and assets into a folder called `_site`. This tells Cloudflare where to find the files it should actually serve to visitors.
+7. Click **Save and Deploy**
 
-Your site will be available at `https://YOUR-PROJECT.pages.dev` within a few minutes.
+Your site will be available at `https://YOUR-PROJECT.pages.dev` within a few minutes. You now have your website running on two independent platforms — GitHub Pages and Cloudflare Pages — both deploying automatically from the same repository.
 
-**Why bother when GitHub Pages already works?** Cloudflare Pages gives you faster global delivery (your site is cached on servers around the world), preview deployments (test changes before they go live), and a foundation for adding the dynamic features below.
+**Why bother when GitHub Pages already works?** Several reasons. Cloudflare's CDN means your site loads faster for visitors around the world. Cloudflare Pages also supports **preview deployments** — when you create a branch in your repository (a parallel version of your code), Cloudflare automatically builds and deploys it to a temporary URL so you can review changes before merging them into your main site. This is how professional teams test changes safely. And critically, having your site on Cloudflare's platform gives you access to Workers and KV Storage for the dynamic features in the next exercise.
 
 
 ---
@@ -48,16 +53,20 @@ Your site will be available at `https://YOUR-PROJECT.pages.dev` within a few min
 
 ## Exercise 2: Add a Visitor Counter
 
-This exercise introduces **serverless functions** — small pieces of code that run on Cloudflare's servers on demand, without you needing to set up or manage anything.
+So far, everything you've built is **static** — your site serves the same pre-built files to every visitor. To do anything dynamic (respond to user actions, store data, personalise content), you need code running on a server somewhere. Traditionally, that meant renting a server, installing an operating system, configuring a web server, managing security patches, and handling traffic spikes yourself. **Serverless computing** eliminates all of that.
 
-You'll build a simple API that counts visits to your site using **Workers** (for the code) and **KV Storage** (to remember the count between visits).
+With serverless, you write a function and deploy it. The platform (in this case, Cloudflare) handles everything else — it runs your code when a request arrives, scales it automatically if thousands of requests arrive at once, and charges you only for what you actually use. You don't think about servers at all.
+
+In this exercise, you'll build a simple **API** (Application Programming Interface) — a URL that, when visited, executes your code and returns data. Your website's front end will call this API to fetch and display a visitor count. This is the **client-server model** in action: your HTML/CSS/JavaScript runs in the visitor's browser (the client), and your Worker runs on Cloudflare's servers (the server).
 
 
 ### Step 1: Create a KV Namespace
 
-KV (Key-Value) storage is a simple database. You give it a key (like `"count"`) and it stores a value (like `"42"`).
+Before your Worker can count anything, it needs somewhere to store the count. KV (Key-Value) storage is the simplest type of database: you store a value against a key, and retrieve it later by that key. Think of it like a dictionary or a lookup table — `"count" → "42"`.
 
-1. In the Cloudflare dashboard, go to **Workers & Pages** then **KV**
+A **namespace** is an isolated container for your key-value pairs. This keeps data from different projects separate, just as separate databases would in a larger system.
+
+1. In the Cloudflare dashboard, go to **Compute & AI** then **Workers & Pages** then **KV**
 2. Click **Create a namespace**
 3. Name it `VISITS`
 4. Click **Add**
@@ -65,7 +74,7 @@ KV (Key-Value) storage is a simple database. You give it a key (like `"count"`) 
 
 ### Step 2: Create a Worker
 
-1. Go to **Workers & Pages** then **Create** then **Worker**
+1. Go to **Compute & AI** then **Workers & Pages** and click **Create application**
 2. Name it `visitor-counter`
 3. Click **Deploy** (we'll edit the code next)
 4. Click **Edit code** and replace everything with:
@@ -104,34 +113,44 @@ export default {
 
 5. Click **Save and Deploy**
 
-Take a moment to read through the code. Every line has a comment explaining what it does. This is a complete serverless function — it reads from a database, updates it, and returns a response. No server setup, no hosting configuration, no maintenance.
+Take a moment to read through the code — there's a lot happening in a small number of lines, and each part introduces an important concept:
+
+**The request/response model.** The entire web is built on this pattern: a client sends a **request**, a server processes it and sends back a **response**. Your Worker's `fetch` function receives a request object (containing the URL, HTTP method, headers, and any body) and must return a response object. Every website you've ever visited works this way.
+
+**CORS (Cross-Origin Resource Sharing).** Browsers enforce a security policy called the **same-origin policy** — by default, JavaScript running on one domain (like `your-username.github.io`) cannot make requests to a different domain (like `visitor-counter.your-subdomain.workers.dev`). This prevents malicious websites from making requests to your bank's API using your logged-in session. The `Access-Control-Allow-Origin` headers tell the browser "it's fine, I explicitly allow requests from other origins." The `OPTIONS` check handles the browser's "preflight" request — a safety check it sends before the actual request to confirm the server permits cross-origin access.
+
+**Async/await.** The `async` and `await` keywords handle **asynchronous operations** — things that take time, like reading from a database or making a network request. Rather than blocking everything while waiting for KV storage to respond, `await` pauses just this function and lets the server handle other requests in the meantime. This is how modern JavaScript handles concurrency, and it's the reason Node.js and serverless platforms can handle thousands of simultaneous connections efficiently.
+
+**JSON (JavaScript Object Notation).** The response `{ visits: count }` is formatted as JSON — a lightweight data format that has become the universal standard for APIs. It's human-readable, language-agnostic (virtually every programming language can parse it), and simple enough to be understood at a glance. When you see API documentation, the examples are almost always in JSON.
+
+**Environment bindings.** Notice that the KV namespace is accessed through `env.VISITS`, not by importing a library or hardcoding a connection string. This is the **bindings** pattern — external resources are injected into the function's environment at runtime. This is a deliberate security practice: your code never contains credentials or connection details, which means it's safe to store in a public repository.
 
 
 ### Step 3: Connect KV Storage to Your Worker
 
-The Worker needs permission to access your KV namespace.
+The Worker needs to be explicitly connected to your KV namespace through a **binding**. This is the principle of **least privilege** — your Worker only has access to the specific resources you grant it, nothing more. If you created other KV namespaces for other projects, this Worker couldn't access them unless you explicitly bound them.
 
 1. Go to your Worker's **Settings** then **Bindings**
 2. Click **Add** then **KV Namespace**
-3. Set the **Variable name** to `VISITS` (this must match `env.VISITS` in the code)
+3. Set the **Variable name** to `VISITS` — this is the name your code uses to reference the binding (`env.VISITS`), and it must match exactly. Think of it as a local alias for the external resource.
 4. Select the `VISITS` namespace you created earlier
 5. Click **Save**
 
 
 ### Step 4: Test Your Worker
 
-Visit your Worker's URL in a browser:
+Visit your Worker's URL directly in a browser:
 
 ```
 https://visitor-counter.YOUR-SUBDOMAIN.workers.dev
 ```
 
-You should see something like `{"visits": 1}`. Refresh the page and the number should increase.
+You should see something like `{"visits": 1}`. Refresh the page and the number should increase. What you're seeing is the raw JSON response from your API — this is exactly what your website's JavaScript will receive when it calls this URL. You've just built and tested a working API endpoint.
 
 
 ### Step 5: Add the Counter to Your Website
 
-Edit your `index.md` and add this HTML snippet wherever you'd like the count to appear:
+Now you'll connect the front end (your website) to the back end (your Worker). Edit your `index.md` and add this HTML snippet wherever you'd like the count to appear:
 
 ```html
 <p id="visitor-count"></p>
@@ -148,13 +167,20 @@ Edit your `index.md` and add this HTML snippet wherever you'd like the count to 
 
 Replace `YOUR-SUBDOMAIN` with your Cloudflare Workers subdomain (you'll find this in your Workers dashboard).
 
+One thing worth noting: Markdown files can contain raw HTML, and Jekyll will pass it through to the final page unchanged. This is by design — Markdown handles the common cases elegantly, but when you need something Markdown can't express (like a `<script>` tag), you can drop down to HTML without leaving the file.
+
+The `fetch()` function is the browser's built-in way of making HTTP requests from JavaScript. It's the modern replacement for an older technique called **AJAX** (Asynchronous JavaScript and XML) — you may still see that term in documentation and job descriptions. The `.then()` chain handles the asynchronous response: first parsing the JSON, then updating the page content. This pattern of fetching data from an API and updating the page without a full reload is fundamental to how modern web applications work — it's the basis of every single-page application framework like React, Vue, and Angular.
+
 **What you've just built:**
 
-- A **serverless function** (the Worker) that runs code on demand
-- A **database** (KV Storage) that persists data between requests
-- An **API endpoint** that your website calls to fetch and display data
+You now have a complete, working web application with a genuine **client-server architecture**:
 
-These are the same building blocks used by professional web applications at companies of all sizes.
+- A **front end** (your GitHub Pages site) that runs in the visitor's browser
+- A **back-end API** (your Cloudflare Worker) that runs on a server
+- A **database** (KV Storage) that persists data between requests
+- **Cross-origin communication** between two different platforms, secured by CORS
+
+These are the same architectural building blocks used by professional web applications at companies of all sizes. The visitor counter is simple, but the pattern — front end calls API, API reads/writes database, API returns response, front end updates — is the foundation of virtually every dynamic web application.
 
 
 ---
@@ -162,19 +188,27 @@ These are the same building blocks used by professional web applications at comp
 
 ## Exercise 3: Connect Your Own Domain Name
 
-A custom domain name like `www.yourname.co.uk` makes your site feel truly yours. This is the one step that costs money — but domain names are relatively inexpensive.
+A custom domain name like `www.yourname.co.uk` makes your site feel truly yours. This is the one step that costs money — but domain names are relatively inexpensive, and understanding how they work is genuinely valuable knowledge.
+
+When someone types a URL into their browser, the first thing that happens — before any page loads — is a **DNS lookup** (Domain Name System). DNS is essentially the phone book of the internet: it translates human-readable domain names (like `www.yourname.co.uk`) into the IP addresses (like `104.21.32.1`) that computers use to find each other on the network. Without DNS, you'd need to remember numerical addresses for every website you visit.
+
+DNS records come in several types, but the most relevant for your purposes are:
+
+- **A records** — map a domain name directly to an IP address
+- **CNAME records** (Canonical Name) — map a domain name to *another* domain name, which then resolves to an IP address. This is what you'll use, because you're pointing your domain to GitHub's or Cloudflare's infrastructure rather than to a specific server.
+- **TXT records** — store arbitrary text, commonly used to verify domain ownership
 
 
 ### Buying a Domain
 
-You can buy a domain directly through Cloudflare:
+A **domain registrar** is a company authorised to sell domain names. Cloudflare operates as a registrar and sells domains at cost (they don't mark up the wholesale price), which makes them one of the most affordable options.
 
 1. In the Cloudflare dashboard, go to **Domain Registration** then **Register Domains**
 2. Search for a domain name you'd like
 3. Prices vary — `.co.uk` domains are typically around £5–8 per year, `.com` around £8–10 per year
 4. Complete the purchase
 
-You can also buy domains from other registrars (like Namecheap) and point them to Cloudflare.
+You can also buy domains from other registrars (like Namecheap) and point them to Cloudflare. It's worth understanding that the registrar (where you buy the domain), the DNS provider (where the domain's records are managed), and the hosting provider (where your site's files live) can all be different companies. In this setup, Cloudflare would handle the first two, and either Cloudflare Pages or GitHub Pages handles the third.
 
 
 ### Connecting to Cloudflare Pages
@@ -186,7 +220,7 @@ If you deployed your site to Cloudflare Pages in Exercise 1:
 3. Enter your domain name
 4. Cloudflare handles the DNS configuration automatically
 
-Your site is now live at your own domain.
+Your site is now live at your own domain. Cloudflare also automatically provisions a **TLS/SSL certificate** — this is what puts the padlock icon in the browser's address bar and enables `https://` (the secure version of HTTP). The certificate proves to visitors' browsers that they're genuinely connected to your site and not an impostor, and it encrypts all data in transit. A few years ago, setting up HTTPS required purchasing and manually installing certificates — Cloudflare handles this entirely for you.
 
 
 ### Connecting to GitHub Pages
@@ -197,10 +231,10 @@ If you'd prefer to keep using GitHub Pages as your host:
    ```
    www.yourname.co.uk
    ```
-2. In the Cloudflare dashboard, go to **DNS** and add a CNAME record pointing to `YOUR-USERNAME.github.io`
-3. In GitHub, go to your repository's **Settings** then **Pages** and enter your custom domain
+2. In the Cloudflare dashboard, go to **DNS** and add a **CNAME record** pointing to `YOUR-USERNAME.github.io` — this tells DNS that when someone looks up your domain, they should be directed to GitHub's servers
+3. In GitHub, go to your repository's **Settings** then **Pages** and enter your custom domain — this tells GitHub to respond to requests for your domain name, not just the `github.io` address
 
-Either approach works. Using Cloudflare Pages gives you the additional benefit of serverless functions (like the visitor counter) running on the same platform.
+Either approach works. Using Cloudflare Pages gives you the additional benefit of serverless functions (like the visitor counter) running on the same platform, and the CDN means your site is served from the nearest data centre to each visitor.
 
 
 ---
@@ -208,15 +242,20 @@ Either approach works. Using Cloudflare Pages gives you the additional benefit o
 
 ## What You've Covered
 
-Through these extension exercises, you've worked with:
+Through these extension exercises, you've moved from static web publishing into genuine full-stack web development. Here's a summary of what you've worked with and where each concept leads:
 
-- **Web hosting** — deploying a site to a global content delivery network
-- **Serverless computing** — running backend code without managing servers
-- **Key-value storage** — persisting data between requests
-- **APIs** — building and consuming web services
-- **DNS and domains** — how domain names connect to websites
+| What you did | The concept | Where it leads |
+|---|---|---|
+| Deployed to Cloudflare Pages | CI/CD pipelines | Automated testing, staging environments, release management |
+| Configured build settings | Build processes | Bundlers (Webpack, Vite), transpilers, optimisation pipelines |
+| Created a Worker | Serverless computing | Cloud functions (AWS Lambda, Azure Functions), microservices |
+| Used KV Storage | Data persistence | Relational databases (SQL), document stores (MongoDB), caching (Redis) |
+| Built an API endpoint | Client-server architecture | REST APIs, GraphQL, WebSockets, API design |
+| Handled CORS | Web security | Authentication, authorisation, OWASP, security headers |
+| Used fetch() in the browser | Asynchronous JavaScript | React, Vue, Angular, single-page applications |
+| Connected a domain | DNS and networking | Load balancing, CDNs, TLS/SSL, network architecture |
 
-These are real, in-demand skills used across the technology industry. Everything you've built here uses the same tools and platforms that professional developers work with daily.
+Everything you've built here uses the same tools, platforms, and architectural patterns that professional developers work with daily. The difference between this and a production application is scale and complexity, not kind.
 
 
 ---
